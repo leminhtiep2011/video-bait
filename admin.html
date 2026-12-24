@@ -75,8 +75,8 @@ ${v.icon ? `<link rel="icon" href="${v.icon}">` : ''}
 <meta property="og:type" content="website"><meta property="og:url" content="${link(id + '.html')}">
 ${v.image ? `<meta property="og:image" content="${link(v.image)}"><meta name="twitter:card" content="summary_large_image">` : ''}
 <style>body{margin:0;background:#000}video{width:100vw;height:100vh;height:100dvh}
-button{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);padding:12px 24px;font-size:16px}</style></head>
-<body><video src="${v.video}" autoplay playsinline controls loop></video><button hidden>🔊 Bật tiếng</button>
+button{position:fixed;inset:0;width:100%;border:0;background:transparent;color:#fff;font-size:20px;text-shadow:0 0 6px #000;display:flex;align-items:flex-end;justify-content:center;padding-bottom:80px}button[hidden]{display:none}</style></head>
+<body><video src="${v.video}" autoplay playsinline controls loop></video><button hidden>🔊 Chạm để bật tiếng</button>
 <script>
 const v = document.querySelector('video'), b = document.querySelector('button');
 v.play().catch(() => { v.muted = true; b.hidden = false; v.play(); });
