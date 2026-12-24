@@ -22,6 +22,7 @@ input,select,button{font:inherit;padding:8px}
 <label>Title tab <input id="title"></label>
 <label>Video (mp4/webm, tối đa 50 MB) <input id="video" type="file" accept=".mp4,.webm"></label>
 <label>Favicon (png/ico/jpg) <input id="icon" type="file" accept=".png,.ico,.jpg,.jpeg"></label>
+<label>Ảnh xem trước khi gửi tin nhắn (jpg/png, nên 1200×630, tối đa 5 MB) <input id="image" type="file" accept=".png,.jpg,.jpeg"></label>
 <p><input id="home" type="checkbox" checked> Đặt làm trang chủ</p>
 <button id="save">Lưu</button> <button id="del">Xoá video đang chọn</button>
 <p id="msg"></p>
@@ -71,6 +72,8 @@ const page = (id, v) => `<!doctype html><html lang="vi"><head><meta charset="utf
 <meta name="video-data" content="${encodeURIComponent(JSON.stringify({ id, ...v }))}">
 <title>${esc(v.title)}</title><meta property="og:title" content="${esc(v.title)}">
 ${v.icon ? `<link rel="icon" href="${v.icon}">` : ''}
+<meta property="og:type" content="website"><meta property="og:url" content="${link(id + '.html')}">
+${v.image ? `<meta property="og:image" content="${link(v.image)}"><meta name="twitter:card" content="summary_large_image">` : ''}
 <style>body{margin:0;background:#000}video{width:100vw;height:100vh;height:100dvh}
 button{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);padding:12px 24px;font-size:16px}</style></head>
 <body><video src="${v.video}" autoplay playsinline controls loop></video><button hidden>🔊 Bật tiếng</button>
@@ -119,15 +122,16 @@ $('pick').onchange = () => { $('title').value = items[$('pick').value]?.title ||
 $('save').onclick = run(async () => {
   const old = items[$('pick').value];
   const id = old ? $('pick').value : 'v-' + Date.now().toString(36);
-  const video = $('video').files[0], icon = $('icon').files[0];
+  const video = $('video').files[0], icon = $('icon').files[0], image = $('image').files[0];
   const title = $('title').value.trim();
   if (!title || (!old && !video)) throw new Error('Cần nhập title và chọn video.');
   if (video && video.size > 50 * 1024 * 1024) throw new Error('Video lớn hơn 50 MB.');
-  const v = { title, video: old?.video, icon: old?.icon };
-  for (const [key, file] of [['video', video], ['icon', icon]]) {
+  if (image && image.size > 5 * 1024 * 1024) throw new Error('Ảnh xem trước lớn hơn 5 MB.');
+  const v = { title, video: old?.video, icon: old?.icon, image: old?.image };
+  for (const [key, file] of [['video', video], ['icon', icon], ['image', image]]) {
     if (!file) continue;
     say(`Đang up ${file.name}...`);
-    v[key] = `media/${id}-${Date.now()}.${file.name.split('.').pop().toLowerCase()}`;
+    v[key] = `media/${id}-${key}-${Date.now()}.${file.name.split('.').pop().toLowerCase()}`;
     await put(v[key], await fileB64(file));
   }
   const html = b64(page(id, v));
@@ -135,8 +139,9 @@ $('save').onclick = run(async () => {
   if ($('home').checked || (await meta('index.html'))?.id === id) await put('index.html', html);
   if (old && video) await remove(old.video);
   if (old && icon) await remove(old.icon);
+  if (old && image) await remove(old.image);
   await refresh();
-  $('video').value = $('icon').value = '';
+  $('video').value = $('icon').value = $('image').value = '';
   say(`Xong! Đợi 1-2 phút để GitHub cập nhật.\n${link(id + '.html')}`);
 });
 
@@ -147,6 +152,7 @@ $('del').onclick = run(async () => {
   await remove(`${id}.html`);
   await remove(v.video);
   await remove(v.icon);
+  await remove(v.image);
   await refresh();
   say('Đã xoá.');
 });
