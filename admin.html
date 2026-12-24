@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Admin</title>
+<style>
+body{font-family:system-ui;max-width:560px;margin:auto;padding:16px}
+label{display:grid;gap:4px;margin:12px 0}
+input,select,button{font:inherit;padding:8px}
+#msg{white-space:pre-wrap;word-break:break-all}
+</style>
+</head>
+<body>
+<h1>Quản lý video</h1>
+<label>Repo (tên-tài-khoản/tên-repo) <input id="repo"></label>
+<label>GitHub token <input id="token" type="password" autocomplete="off"></label>
+<button id="connect">Kết nối</button>
+<hr>
+<label>Chọn <select id="pick"><option value="">+ Video mới</option></select></label>
+<label>Title tab <input id="title"></label>
+<label>Video (mp4/webm, tối đa 50 MB) <input id="video" type="file" accept=".mp4,.webm"></label>
+<label>Favicon (png/ico/jpg) <input id="icon" type="file" accept=".png,.ico,.jpg,.jpeg"></label>
+<p><input id="home" type="checkbox" checked> Đặt làm trang chủ</p>
+<button id="save">Lưu</button> <button id="del">Xoá video đang chọn</button>
+<p id="msg"></p>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const owner = location.hostname.split('.')[0];
+const folder = location.pathname.split('/').slice(1, -1)[0];
+$('repo').value = sessionStorage.repo || `${owner}/${folder || owner + '.github.io'}`;
+$('token').value = sessionStorage.token || '';
+const say = (t) => { $('msg').textContent = t; };
+const items = {}; // id -> {title, video, icon}
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch(`https://api.github.com/repos/${$('repo').value.trim()}/contents/${path}`, {
+    method, cache: 'no-store',
+    headers: { Authorization: `Bearer ${$('token').value.trim()}`, Accept: 'application/vnd.github+json' },
+    body: body && JSON.stringify(body),
+  });
+  if (r.status === 404 && method === 'GET') return null;
+  if (!r.ok) throw new Error(`GitHub ${r.status}: ${(await r.json()).message}`);
+  return r.json();
+}
+const sha = async (path) => {
+  const dir = path.includes('/') ? path.split('/')[0] : '';
+  return (await api(dir))?.find((f) => f.path === path)?.sha;
+};
+const b64 = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+const text = (data) => new TextDecoder().decode(Uint8Array.from(atob(data.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
+const fileB64 = (file) => new Promise((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result.split(',')[1]);
+  r.onerror = () => fail(r.error);
+  r.readAsDataURL(file);
+});
+const put = async (path, content) =>
+  api(path, 'PUT', { message: `update ${path}`, content, sha: await sha(path) });
+const remove = async (path) => {
+  const s = path && await sha(path);
+  if (s) await api(path, 'DELETE', { message: `delete ${path}`, sha: s });
+};
+const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// HTML của trang phát video
+const page = (id, v) => `<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="video-data" content="${encodeURIComponent(JSON.stringify({ id, ...v }))}">
+<title>${esc(v.title)}</title><meta property="og:title" content="${esc(v.title)}">
+${v.icon ? `<link rel="icon" href="${v.icon}">` : ''}
+<style>body{margin:0;background:#000}video{width:100vw;height:100vh;height:100dvh}
+button{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);padding:12px 24px;font-size:16px}</style></head>
+<body><video src="${v.video}" autoplay playsinline controls loop></video><button hidden>🔊 Bật tiếng</button>
+<script>
+const v = document.querySelector('video'), b = document.querySelector('button');
+v.play().catch(() => { v.muted = true; b.hidden = false; v.play(); });
+b.onclick = () => { v.muted = false; v.play(); };
+v.onvolumechange = () => { b.hidden = !v.muted; };
+<\/script></body></html>`;
+const meta = async (path) => {
+  const f = await api(path);
+  const m = f && text(f.content).match(/name="video-data" content="([^"]*)"/);
+  return m && JSON.parse(decodeURIComponent(m[1]));
+};
+
+async function refresh() {
+  const files = (await api('')) || [];
+  Object.keys(items).forEach((k) => delete items[k]);
+  $('pick').length = 1;
+  for (const f of files.filter((f) => /^v-\w+\.html$/.test(f.name))) {
+    const v = await meta(f.name);
+    if (!v) continue;
+    items[v.id] = v;
+    $('pick').add(new Option(v.title, v.id));
+  }
+  $('title').value = '';
+}
+
+// Khoá nút khi đang chạy, hiện lỗi ra màn hình
+const run = (fn) => async () => {
+  const buttons = document.querySelectorAll('button');
+  buttons.forEach((b) => (b.disabled = true));
+  try { say('Đang xử lý...'); await fn(); } catch (e) { say('Lỗi: ' + e.message); }
+  buttons.forEach((b) => (b.disabled = false));
+};
+const link = (name) => new URL(name, location.href).href;
+
+$('connect').onclick = run(async () => {
+  await refresh();
+  sessionStorage.repo = $('repo').value;
+  sessionStorage.token = $('token').value;
+  say('Đã kết nối.');
+});
+$('pick').onchange = () => { $('title').value = items[$('pick').value]?.title || ''; };
+
+$('save').onclick = run(async () => {
+  const old = items[$('pick').value];
+  const id = old ? $('pick').value : 'v-' + Date.now().toString(36);
+  const video = $('video').files[0], icon = $('icon').files[0];
+  const title = $('title').value.trim();
+  if (!title || (!old && !video)) throw new Error('Cần nhập title và chọn video.');
+  if (video && video.size > 50 * 1024 * 1024) throw new Error('Video lớn hơn 50 MB.');
+  const v = { title, video: old?.video, icon: old?.icon };
+  for (const [key, file] of [['video', video], ['icon', icon]]) {
+    if (!file) continue;
+    say(`Đang up ${file.name}...`);
+    v[key] = `media/${id}-${Date.now()}.${file.name.split('.').pop().toLowerCase()}`;
+    await put(v[key], await fileB64(file));
+  }
+  const html = b64(page(id, v));
+  await put(`${id}.html`, html);
+  if ($('home').checked || (await meta('index.html'))?.id === id) await put('index.html', html);
+  if (old && video) await remove(old.video);
+  if (old && icon) await remove(old.icon);
+  await refresh();
+  $('video').value = $('icon').value = '';
+  say(`Xong! Đợi 1-2 phút để GitHub cập nhật.\n${link(id + '.html')}`);
+});
+
+$('del').onclick = run(async () => {
+  const id = $('pick').value, v = items[id];
+  if (!v || !confirm('Xoá video này?')) return say('');
+  if ((await meta('index.html'))?.id === id) await put('index.html', b64('<meta charset="utf-8">Chưa có video.'));
+  await remove(`${id}.html`);
+  await remove(v.video);
+  await remove(v.icon);
+  await refresh();
+  say('Đã xoá.');
+});
+</script>
+</body>
+</html>
